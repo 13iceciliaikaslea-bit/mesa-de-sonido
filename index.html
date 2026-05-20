@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>ACME LAVA SQUARES V10 - ZERO RADAR START</title>
+    <style>
+        :root {
+            --bg: #050505;
+            --panel: #111;
+            --strip: #1a1a1a;
+            --lava: #ff4500;
+            --lava-dim: #661c00;
+            --led-off: #222;
+        }
+
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            background: var(--bg); color: #eee; font-family: 'Courier New', monospace;
+            display: flex; justify-content: center; align-items: center;
+            user-select: none; overflow: hidden;
+        }
+
+        .mixer-surface {
+            display: flex; background: var(--panel);
+            padding: 30px; gap: 12px;
+            border: 4px solid #333; box-shadow: 0 0 60px #000;
+        }
+
+        .channel-strip {
+            width: 140px; background: var(--strip);
+            border: 2px solid #222; display: flex; flex-direction: column;
+            align-items: center; padding: 20px 5px;
+        }
+
+        .master-strip {
+            border: 2px solid var(--lava); background: #0a0a0a;
+            box-shadow: 0 0 20px var(--lava-dim);
+        }
+
+        .play-btn {
+            width: 85%; height: 35px; background: #000; color: #666;
+            border: 2px solid #444; font-weight: bold; cursor: pointer;
+            margin-bottom: 15px; font-size: 11px; text-transform: uppercase;
+        }
+        .play-btn.playing { 
+            border-color: var(--lava); color: var(--lava); 
+            box-shadow: inset 0 0 10px var(--lava-dim); 
+        }
+
+        .input-select {
+            width: 90%; background: #000; color: var(--lava);
+            border: 1px solid #333; font-size: 10px; padding: 5px;
+            margin-bottom: 15px; outline: none; text-align: center;
+        }
+
+        .knob-box {
+            width: 40px; height: 40px; background: #000;
+            border: 2px solid #444; position: relative; cursor: ns-resize;
+        }
+        .knob-box::after {
+            content: ''; position: absolute; top: 0; left: 50%;
+            width: 4px; height: 12px; background: var(--lava);
+            transform: translateX(-50%);
+        }
+
+        .led-meter {
+            display: flex; flex-direction: column-reverse; gap: 4px;
+            width: 20px; height: 140px; background: #000; padding: 6px; border: 1px solid #333;
+        }
+        .led-segment { width: 100%; height: 7px; background: var(--led-off); }
+        .led-green.active { background: #39ff14; box-shadow: 0 0 5px #39ff14; }
+        .led-yellow.active { background: #ffd700; box-shadow: 0 0 5px #ffd700; }
+        .led-red.active { background: #ff4500; box-shadow: 0 0 10px #ff4500; }
+
+        .fader-area { height: 180px; width: 45px; position: relative; margin: 15px 0; }
+        .fader-track { width: 4px; height: 100%; background: #000; margin: 0 auto; border: 1px solid #333; }
+        .fader-handle {
+            position: absolute; left: 0; width: 100%; height: 25px;
+            background: #222; border: 2px solid var(--lava);
+            cursor: pointer; box-shadow: 0 0 10px var(--lava-dim);
+        }
+
+        .label { font-size: 10px; color: #555; margin-top: 6px; font-weight: bold; }
+        .master-tag { color: var(--lava); font-weight: bold; margin-bottom: 10px; letter-spacing: 2px; }
+    </style>
+</head>
+<body>
+
+<div class="mixer-surface">
+    <div id="mixer-channels" style="display: flex; gap: 12px;"></div>
+
+    <div class="channel-strip master-strip">
+        <span class="master-tag">MASTER</span>
+        <div class="led-meter" id="master-leds"></div>
+        <div class="fader-area">
+            <div class="fader-track"></div>
+            <div class="fader-handle" id="master-fader-handle" style="bottom: 70%;"></div>
+        </div>
+        <div class="label" style="color:var(--lava)">VOLUME</div>
+    </div>
+</div>
+
+<script>
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const masterBus = audioCtx.createGain();
+    const masterAnalyser = audioCtx.createAnalyser();
+    masterBus.connect(masterAnalyser);
+    masterAnalyser.connect(audioCtx.destination);
+
+    const container = document.getElementById('mixer-channels');
+    const channelData = {};
+
+    const ledContainer = document.getElementById('master-leds');
+    for (let i = 0; i < 15; i++) {
+        const seg = document.createElement('div');
+        seg.className = `led-segment ${i < 9 ? 'led-green' : (i < 12 ? 'led-yellow' : 'led-red')}`;
+        ledContainer.appendChild(seg);
+    }
+
+    for (let i = 1; i <= 4; i++) {
+        const strip = document.createElement('div');
+        strip.className = 'channel-strip';
+        strip.innerHTML = `
+            <select class="input-select" onchange="initInput(${i}, this.value)">
+                <option value="">INPUT ${i}</option>
+                <option value="file">ARCHIVO MP3</option>
+                <option value="sys">SISTEMA</option>
+                <option value="mic">MIC</option>
+            </select>
+            <button class="play-btn" id="play-${i}" onclick="togglePlay(${i})">PAUSE</button>
+            <div class="knob-box" id="knob-pan-${i}" data-val="0"></div>
+            <div class="label">PAN</div>
+            <div style="margin-top:10px"></div>
+            <!-- INICIO DEL RADAR EN -100 (APAGADO) -->
+            <div class="knob-box" id="knob-fx-${i}" data-val="-100" style="transform: rotate(-150deg)"></div>
+            <div class="label">RADAR</div>
+            <div class="fader-area">
+                <div class="fader-track"></div>
+                <div class="fader-handle" id="fader-handle-${i}" style="bottom: 70%;"></div>
+            </div>
+            <div class="label">CH ${i}</div>
+            <input type="file" id="file-${i}" hidden accept="audio/*" onchange="handleFile(${i}, event)">
+        `;
+        container.appendChild(strip);
+        channelData[i] = { gain: null, pan: null, delay: null, feedback: null, audio: null };
+        setupFader(i, false);
+        setupKnob(i, 'pan');
+        setupKnob(i, 'fx');
+    }
+
+    async function initInput(id, type) {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        if (type === 'file') document.getElementById(`file-${id}`).click();
+        if (type === 'mic') {
+            const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+            connectSource(id, audioCtx.createMediaStreamSource(s));
+        }
+        if (type === 'sys') {
+            const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+            connectSource(id, audioCtx.createMediaStreamSource(s));
+        }
+    }
+
+    function handleFile(id, e) {
+        const audio = new Audio(URL.createObjectURL(e.target.files[0]));
+        audio.loop = true;
+        audio.play();
+        channelData[id].audio = audio;
+        document.getElementById(`play-${id}`).classList.add('playing');
+        connectSource(id, audioCtx.createMediaElementSource(audio));
+    }
+
+    function connectSource(id, source) {
+        const gain = audioCtx.createGain();
+        const pan = audioCtx.createStereoPanner();
+        const delay = audioCtx.createDelay();
+        const feedback = audioCtx.createGain();
+
+        // Configuración inicial de RADAR en 0%
+        delay.delayTime.value = 0.4;
+        feedback.gain.value = 0; 
+
+        source.connect(delay);
+        delay.connect(feedback);
+        feedback.connect(delay);
+        delay.connect(pan);
+        pan.connect(gain);
+        gain.connect(masterBus);
+
+        channelData[id].gain = gain;
+        channelData[id].pan = pan;
+        channelData[id].delay = delay;
+        channelData[id].feedback = feedback;
+    }
+
+    function togglePlay(id) {
+        const audio = channelData[id].audio;
+        const btn = document.getElementById(`play-${id}`);
+        if (!audio) return;
+        if (audio.paused) {
+            audio.play();
+            btn.innerText = "PAUSE";
+            btn.classList.add('playing');
+        } else {
+            audio.pause();
+            btn.innerText = "PLAY";
+            btn.classList.remove('playing');
+        }
+    }
+
+    function setupFader(id, isMaster) {
+        const handle = isMaster ? document.getElementById('master-fader-handle') : document.getElementById(`fader-handle-${id}`);
+        const track = handle.parentElement;
+
+        handle.onmousedown = (e) => {
+            const move = (m) => {
+                let rect = track.getBoundingClientRect();
+                let pos = Math.min(Math.max(m.clientY - rect.top, 0), rect.height);
+                let percent = 1 - (pos / rect.height);
+                handle.style.bottom = (percent * 100) + '%';
+                let val = percent * 1.3;
+                if (isMaster) masterBus.gain.value = val;
+                else if (channelData[id].gain) channelData[id].gain.gain.value = val;
+            };
+            window.addEventListener('mousemove', move);
+            window.addEventListener('mouseup', () => window.removeEventListener('mousemove', move));
+        };
+    }
+    setupFader('master', true);
+
+    function setupKnob(id, type) {
+        const el = document.getElementById(`knob-${type}-${id}`);
+        el.onmousedown = (e) => {
+            let startY = e.clientY;
+            let startVal = parseInt(el.getAttribute('data-val'));
+            const move = (m) => {
+                let d = startY - m.clientY;
+                let v = Math.min(Math.max(startVal + d, -100), 100);
+                el.setAttribute('data-val', v);
+                el.style.transform = `rotate(${v * 1.5}deg)`;
+                
+                if (channelData[id].gain) {
+                    if (type === 'pan') channelData[id].pan.pan.value = v / 100;
+                    if (type === 'fx') {
+                        // El feedback va de 0 a 0.8 dependiendo del giro
+                        let feedbackVal = (v + 100) / 250; 
+                        channelData[id].feedback.gain.value = feedbackVal;
+                    }
+                }
+            };
+            window.addEventListener('mousemove', move);
+            window.addEventListener('mouseup', () => window.removeEventListener('mousemove', move));
+        };
+    }
+
+    function animate() {
+        const data = new Uint8Array(masterAnalyser.frequencyBinCount);
+        masterAnalyser.getByteFrequencyData(data);
+        let avg = data.reduce((a, b) => a + b) / data.length;
+        let level = Math.floor(avg / 6.5);
+        const leds = ledContainer.children;
+        for (let i = 0; i < leds.length; i++) {
+            leds[i].classList.toggle('active', i < level);
+        }
+        requestAnimationFrame(animate);
+    }
+    animate();
+</script>
+</body>
+</html>
